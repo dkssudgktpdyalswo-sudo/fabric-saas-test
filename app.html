@@ -700,11 +700,29 @@
     .controls, .rate-bar { padding-left: max(24px, calc((100vw - 1440px) / 2 + 24px)); padding-right: max(24px, calc((100vw - 1440px) / 2 + 24px)); }
     #list { max-width: 1440px; margin: 0 auto; padding-left: 24px; padding-right: 24px; box-sizing: border-box; }
     body #promoPane { max-width: 1440px; padding-left: 24px; padding-right: 24px; box-sizing: border-box; }
-    /* 목록 2칸: 재고·원가·발주·이월장부·매출 카드는 두 줄로 나란히 (펼친 카드는 그 칸 안에서 펼쳐짐 - 다른 카드가 움직이지 않게) */
-    body.lg-list #list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; align-items: start; }
-    body.lg-list #list > * { grid-column: 1 / -1; }
-    body.lg-list #list > button { justify-self: start; }
-    body.lg-list #list > .group, body.lg-list #list > .cost-row, body.lg-list #list > .cn-card { grid-column: auto; min-width: 0; }
+    /* 목록 (재고·원가·발주·이월장부·매출): 가운데 1칸(폭 960) + 카드 머리를 한 줄로 = 이름 | 내용 | 버튼 | 수량·금액
+       (2칸은 정렬 순서가 지그재그로 읽히고 칸 높이가 들쭉날쭉해서 1칸으로. 휴대폰은 그대로) */
+    body.lg-list #list { max-width: 960px; }
+    body.lg-list .controls { padding-left: max(24px, calc((100vw - 960px) / 2 + 24px)); padding-right: max(24px, calc((100vw - 960px) / 2 + 24px)); }
+    body.lg-list #list > .group { margin-bottom: 6px; }
+    body.lg-list #list > .group > .group-head { padding-top: 9px; padding-bottom: 9px; align-items: center; }
+    body.lg-list #list > .group > .group-head > .info { display: grid; grid-template-columns: 170px minmax(0, 1fr) auto; align-items: center; column-gap: 14px; }
+    body.lg-list #list > .group > .group-head > .info > .name { grid-column: 1; min-width: 0; overflow-wrap: anywhere; }
+    body.lg-list #list > .group > .group-head > .info > .sub { grid-column: 2; margin-top: 0 !important; min-width: 0; }
+    body.lg-list #list > .group > .group-head > .info > .sales-acts,
+    body.lg-list #list > .group > .group-head > .info > div:last-child:not(.sub):not(.name) { grid-column: 3; grid-row: 1; margin: 0 !important; }
+    body.lg-list #list > .group > .group-head > .total { flex: 0 0 96px; text-align: right; }
+    /* 이월장부: 거래처 이름 옆 버튼(+주문·출고 처리·⋯)을 오른쪽 버튼 칸으로 */
+    body.lg-list #list > .group > .group-head > .info > .name:has(> .ord-acts) { display: contents; }
+    body.lg-list #list > .group > .group-head > .info > .name > .nm-t { grid-column: 1; grid-row: 1; font-size: 15px; font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
+    body.lg-list #list > .group > .group-head > .info > .name > .ord-acts { grid-column: 3; grid-row: 1; white-space: nowrap; }
+    /* 원가표: 이름(매장가·컬러 수) | 혼용률·중국단가·가공비 | 수정·⋯ | 원가 */
+    body.lg-list #list > .cost-row { max-width: none; align-items: center; padding-top: 10px; padding-bottom: 10px; margin-bottom: 6px; }
+    body.lg-list #list > .cost-row > div:first-child { display: grid; grid-template-columns: 250px minmax(0, 1fr) auto; column-gap: 14px; align-items: center; flex: 1; min-width: 0; }
+    body.lg-list #list > .cost-row > div:first-child > .name { grid-column: 1; grid-row: 1 / span 3; min-width: 0; }
+    body.lg-list #list > .cost-row > div:first-child > .sub { grid-column: 2; margin-top: 0 !important; }
+    body.lg-list #list > .cost-row > div:first-child > .btns { grid-column: 3; grid-row: 1 / span 3; margin: 0 !important; }
+    body.lg-list #list > .cost-row > .price { flex: 0 0 96px; text-align: right; }
     /* 매출 기간 합계: 넓은 화면에선 세 숫자를 한 줄로 */
     .sales-total .st-grid { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 16px; align-items: end; }
     .sales-total .st-grid > .st-main { margin-bottom: 0 !important; }
@@ -2327,9 +2345,9 @@ const CONFIRMED_EMPTY = '__CONFIRMED_EMPTY__'; // "서버가 확실하게 문서
 
 // [새 시스템] 백야가 쓰는 Firebase가 아니라 "새 Firebase 프로젝트" 설정값을 넣는 자리. 넣기 전에는 서버에 아무것도 저장하지 않음
 const firebaseConfig = {
-  apiKey: "AIzaSyCeWjdi2yBaBsiVSydDYHDAmQAT4hsGs6I", authDomain: "fabric-saas-test.firebaseapp.com",
-  projectId: "fabric-saas-test",
-  appId: "1:93481473112:web:5f88067e0e01dfba24e62d"
+  apiKey: "AIzaSyBwa4XEphHw4wVnaTJL3sqnDMi-7s1aFEc", authDomain: "yardbook-aa187.firebaseapp.com",
+  projectId: "yardbook-aa187",
+  appId: "1:764131860752:web:577f15b4082d3aa6868595"
 };
 // [새 시스템] 가게별 데이터 공간 - 모든 데이터는 shops/{가게ID}/ 아래에만 저장됨
 //   data    : 장부·재고 등 (예전 inventory)        backups : 자동/수동 백업 (예전 inventory_backups)
@@ -19242,7 +19260,7 @@ function renderCustomerBuckets(list2) {
     groupDiv.innerHTML = `
       <div class="group-head" onclick="toggleGroup('${escAttr(k)}')">
         <div class="info">
-          <div class="name">${esc(cust)} <button onclick="event.stopPropagation();openOrderAddModal('${cust === '(거래처 미입력)' ? '' : escAttr(cust)}')" style="border:none;background:var(--b-ok);color:#2f6b46;border-radius:6px;padding:3px 9px;font-size:11px;font-weight:700;margin-left:6px;">+ 주문</button>${pendingCount > 0 ? ` <button onclick="event.stopPropagation();openCustomerShipList('${escAttr(cust)}')" style="border:none;background:var(--b-info);color:var(--primary-dark);border-radius:6px;padding:3px 9px;font-size:11px;font-weight:700;margin-left:4px;">출고 처리</button>` : ''} ${moreBtn([...(cust === '(거래처 미입력)' ? [] : [['반품·불량', `openRetX(${JSON.stringify(cust)}, 'return')`]]), ['선수금 명세서 (선택한 주문)', `printPreShipmentSelected(${JSON.stringify(cust)})`]])}</div>
+          <div class="name"><span class="nm-t">${esc(cust)}</span> <span class="ord-acts"><button onclick="event.stopPropagation();openOrderAddModal('${cust === '(거래처 미입력)' ? '' : escAttr(cust)}')" style="border:none;background:var(--b-ok);color:#2f6b46;border-radius:6px;padding:3px 9px;font-size:11px;font-weight:700;margin-left:6px;">+ 주문</button>${pendingCount > 0 ? ` <button onclick="event.stopPropagation();openCustomerShipList('${escAttr(cust)}')" style="border:none;background:var(--b-info);color:var(--primary-dark);border-radius:6px;padding:3px 9px;font-size:11px;font-weight:700;margin-left:4px;">출고 처리</button>` : ''} ${moreBtn([...(cust === '(거래처 미입력)' ? [] : [['반품·불량', `openRetX(${JSON.stringify(cust)}, 'return')`]]), ['선수금 명세서 (선택한 주문)', `printPreShipmentSelected(${JSON.stringify(cust)})`]])}</span></div>
 
           <div class="sub">전체 ${items.length}건 · 진행중 ${pendingCount}건${remainLabel ? ` · ${remainLabel} 남음` : ` · ${qtyLabel}`}</div>
         </div>
