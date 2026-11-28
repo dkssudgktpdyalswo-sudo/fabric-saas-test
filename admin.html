@@ -5,6 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex">
 <title>가게 관리 (운영자)</title>
+<!-- 휴대폰 홈 화면에 「야드북 운영」 앱으로 설치 (가게용 야드북 앱과 따로) -->
+<link rel="manifest" href="admin.webmanifest">
+<meta name="theme-color" content="#2c5f7c">
+<link rel="icon" href="favicon-64.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="야드북 운영">
 <style>
   :root { --primary: #2c5f7c; --primary-dark: #1e4258; --danger: #c0392b; --text: #2b2b2b; --muted: #7a7a7a; --border: #e2ddd4; --bg: #f5f3ef; }
   * { box-sizing: border-box; }
@@ -21,12 +30,16 @@
   .tabs button { border: 1px solid var(--border); background: #fff; border-radius: 18px; padding: 7px 14px; font-size: 13px; font-weight: 700; color: #555; cursor: pointer; }
   .tabs button.on { background: var(--primary-dark); color: #fff; border-color: var(--primary-dark); }
   .row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+  @media (max-width: 640px) { .row { flex-direction: column; align-items: stretch; } } /* 휴대폰: 정보 위 · 버튼 아래 (옆에 두면 정보 칸이 한 글자 폭으로 눌림) */
+  .info { min-width: 0; flex: 1; } .info .meta div { word-break: keep-all; overflow-wrap: break-word; } .nw { white-space: nowrap; } /* 전화번호·날짜는 중간에서 안 끊기게 */
   .nm { font-size: 16px; font-weight: 700; }
   .meta { font-size: 12.5px; color: var(--muted); margin-top: 4px; line-height: 1.6; word-break: break-all; }
   .chip { display: inline-block; border-radius: 10px; padding: 2px 8px; font-size: 11.5px; font-weight: 800; margin-left: 6px; vertical-align: 2px; }
   .chip.pending { background: #fbeee6; color: #9a5b00; } .chip.active { background: #e6f2ea; color: #1e6b3d; } .chip.suspended { background: #fdecea; color: var(--danger); }
-  .chip.prem { background: #f6eed9; color: #8a6a1f; }
-  .acts { display: flex; gap: 6px; flex: none; }
+  .chip.prem { background: #e8eef6; color: #2c5f7c; } /* 노란색 안 씀 */
+  .acts { display: flex; gap: 6px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
+  @media (max-width: 640px) { .acts { justify-content: flex-start; padding-top: 10px; border-top: 1px solid #f0ede7; } .acts .btn { flex: 1 1 auto; } }
+  .testtog { display: block; margin: 4px auto 14px; border: none; background: none; color: var(--muted); font-size: 12.5px; text-decoration: underline; cursor: pointer; font-family: inherit; }
   .empty { text-align: center; color: var(--muted); padding: 30px 0; font-size: 14px; }
   code { background: #f1efea; padding: 3px 6px; border-radius: 5px; font-size: 13px; word-break: break-all; }
   ol { padding-left: 20px; line-height: 1.9; font-size: 14px; }
@@ -45,18 +58,24 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script>
-const cfg = { apiKey: "AIzaSyCeWjdi2yBaBsiVSydDYHDAmQAT4hsGs6I", authDomain: "fabric-saas-test.firebaseapp.com", projectId: "fabric-saas-test", appId: "1:93481473112:web:5f88067e0e01dfba24e62d" };
+const cfg = { apiKey: "AIzaSyBwa4XEphHw4wVnaTJL3sqnDMi-7s1aFEc", authDomain: "yardbook-aa187.firebaseapp.com", projectId: "yardbook-aa187", appId: "1:764131860752:web:577f15b4082d3aa6868595" };
 firebase.initializeApp(cfg);
 const db = firebase.firestore();
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function toast(t) { const el = $('toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(toast._t); toast._t = setTimeout(() => el.style.display = 'none', 2600); }
 const LABEL = { pending: '승인 대기', active: '사용 중', suspended: '사용 중지' };
-let SHOPS = [], FILTER = 'pending';
+let SHOPS = [], FILTER = 'pending', SHOW_TEST = false;
+const isTestShop = s => /^rt-/.test(s.id); // 보안 규칙 자동 검사(rules-test.html)가 만든 시험 가게 - 평소엔 목록에서 숨김
 
 async function login() {
-  try { await firebase.auth().signInWithPopup(new firebase.auth.GoogleAuthProvider()); }
-  catch (e) { toast('로그인하지 못했습니다 (' + (e.code || e.message) + ')'); }
+  const provider = new firebase.auth.GoogleAuthProvider();
+  try { await firebase.auth().signInWithPopup(provider); }
+  catch (e) {
+    // 휴대폰은 새 창(팝업)이 막히는 경우가 많음 → 같은 창에서 구글로 갔다가 돌아오는 방식으로 다시 시도
+    if (e && (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment' || e.code === 'auth/cancelled-popup-request')) { try { await firebase.auth().signInWithRedirect(provider); return; } catch (e2) { e = e2; } }
+    toast('로그인하지 못했습니다 (' + (e.code || e.message) + ')');
+  }
 }
 firebase.auth().onAuthStateChanged(async (user) => {
   if (!user) return;
@@ -74,15 +93,19 @@ function showSetup(user) {
     <p style="margin-bottom:4px;">내 계정 번호</p>
     <div style="display:flex;gap:6px;align-items:center;"><code id="uid">${esc(user.uid)}</code><button class="btn sub" onclick="navigator.clipboard.writeText('${esc(user.uid)}').then(() => toast('복사 완료'))">복사</button></div>
     <ol>
-      <li>console.firebase.google.com → <b>fabric-saas-test</b> → 왼쪽 <b>Firestore Database</b></li>
+      <li>console.firebase.google.com → <b>yardbook</b> → 왼쪽 <b>Firestore Database</b></li>
       <li><b>+ 컬렉션 시작</b> → 컬렉션 ID: <code>admins</code></li>
       <li>문서 ID: 위 <b>내 계정 번호</b> 붙여넣기</li>
       <li>필드: <code>name</code> / 값: 아무 글자 (예: 대표님) → <b>저장</b></li>
       <li>이 화면을 새로고침</li>
     </ol></div>`;
 }
-async function load() {
-  $('app').innerHTML = '<div class="empty">불러오는 중...</div>';
+let LOADED = false, _lastLoad = 0;
+// 휴대폰 앱으로 띄워 두고 다시 열었을 때(다른 앱 갔다 오기) 새 가입 신청이 바로 보이게 다시 불러옴
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && LOADED && Date.now() - _lastLoad > 30000) load(true); });
+async function load(quiet) {
+  _lastLoad = Date.now();
+  if (!quiet || !LOADED) $('app').innerHTML = '<div class="empty">불러오는 중...</div>';
   try {
     const snap = await db.collection('shops').get();
     SHOPS = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -91,13 +114,17 @@ async function load() {
       try { const m = await db.collection('shops').doc(s.id).collection('members').doc(s.ownerUid).get(); if (m.exists) s.ownerEmail = m.data().email || ''; } catch (e) { /* 없음 */ }
     }));
   } catch (e) { $('app').innerHTML = `<div class="card">가게 목록을 불러오지 못했습니다 (${esc(e.code || e.message)})<br>보안 규칙을 새로 게시했는지 확인해 주세요.</div>`; return; }
-  if (!SHOPS.some(s => (s.status || 'active') === 'pending') && FILTER === 'pending') FILTER = 'all';
-  render();
+  if (!SHOPS.some(s => !isTestShop(s) && (s.status || 'active') === 'pending') && FILTER === 'pending') FILTER = 'all';
+  LOADED = true; render();
 }
 function render() {
   const st = s => s.status || 'active';
-  const count = k => k === 'all' ? SHOPS.length : SHOPS.filter(s => st(s) === k).length;
-  const list = SHOPS.filter(s => FILTER === 'all' || st(s) === FILTER)
+  const base = SHOPS.filter(s => SHOW_TEST || !isTestShop(s)), nTest = SHOPS.filter(isTestShop).length;
+  const count = k => k === 'all' ? base.length : base.filter(s => st(s) === k).length;
+  const nPend = count('pending'); // 승인 대기 수 → 창 제목·앱 아이콘 숫자
+  document.title = nPend ? `(${nPend}) 가게 관리 (운영자)` : '가게 관리 (운영자)';
+  try { if (navigator.setAppBadge) (nPend ? navigator.setAppBadge(nPend) : navigator.clearAppBadge()).catch(() => {}); } catch (e) { /* 지원 안 함 */ }
+  const list = base.filter(s => FILTER === 'all' || st(s) === FILTER)
     .sort((a, b) => (st(a) === 'pending' ? 0 : 1) - (st(b) === 'pending' ? 0 : 1) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
   const tabs = [['pending', '승인 대기'], ['active', '사용 중'], ['suspended', '사용 중지'], ['all', '전체']]
     .map(([k, l]) => `<button class="${FILTER === k ? 'on' : ''}" onclick="FILTER='${k}'; render()">${l} ${count(k)}</button>`).join('');
@@ -116,12 +143,13 @@ function render() {
     const supLine = supUntil > Date.now() ? `<span style="color:#2f8a57;font-weight:700;">지원 접근 허용 중 · ${md(supUntil)}까지</span>` : '장부 열람 불가 (가게가 지원 접근을 켜지 않음)';
     const closeLine = closeAt ? (closeAt < Date.now() ? `<br><b style="color:#c0392b;">탈퇴 · 삭제 필요</b> - 파이어베이스 콘솔에서 shops/${esc(s.id)} 를 하위 항목까지 삭제` : `<br><span style="color:#c0392b;">탈퇴 신청 · ${md(closeAt).split(' ')[0]} 삭제 예정</span>`) : '';
     const sigBtn = k === 'active' ? `<button class="btn" onclick="setSig('${esc(s.id)}', ${s.sigDesign ? 'false' : 'true'}, this)">${s.sigDesign ? '시그니처 끄기' : '시그니처 켜기'}</button>` : '';
-    return `<div class="card"><div class="row"><div style="min-width:0;">
+    return `<div class="card"><div class="row"><div class="info">
       <div class="nm">${esc(s.name || '(이름 없음)')}<span class="chip ${k}">${LABEL[k]}</span>${prem ? '<span class="chip prem">프리미엄</span>' : ''}${s.sigDesign ? '<span class="chip prem">시그니처</span>' : ''}${!prem && s.premiumUntil && s.premiumUntil.toMillis && s.premiumUntil.toMillis() > Date.now() ? `<span class="chip">유예 ${new Date(s.premiumUntil.toMillis()).getMonth() + 1}/${new Date(s.premiumUntil.toMillis()).getDate()}까지</span>` : ''}</div>
-      <div class="meta">가게 코드 ${esc(s.id)} · 대표 ${esc(s.ownerName || '')} ${esc(s.ownerEmail || '')}${s.ownerTel ? ` · <a href="tel:${esc(String(s.ownerTel).replace(/[^0-9]/g, ''))}">${esc(s.ownerTel)}</a>` : ''}${s.agreedAt ? ` · 약관 동의 ${esc(String(s.agreedAt).slice(0, 10))}` : ''}<br>신청 ${esc(String(s.createdAt || '').slice(0, 10))}${s.statusAt ? ` · 상태 변경 ${esc(String(s.statusAt).slice(0, 10))}` : ''}<br>${supLine}${closeLine}</div>
+      <div class="meta"><div>가게 코드 <b>${esc(s.id)}</b></div><div>대표 ${esc(s.ownerName || '')} ${esc(s.ownerEmail || '')}${s.ownerTel ? ` · <a class="nw" href="tel:${esc(String(s.ownerTel).replace(/[^0-9]/g, ''))}">${esc(s.ownerTel)}</a>` : ''}</div><div><span class="nw">신청 ${esc(String(s.createdAt || '').slice(0, 10))}</span>${s.agreedAt ? ` · <span class="nw">약관 동의 ${esc(String(s.agreedAt).slice(0, 10))}</span>` : ''}${s.statusAt ? ` · <span class="nw">상태 변경 ${esc(String(s.statusAt).slice(0, 10))}</span>` : ''}</div><div>${supLine}${closeLine}</div></div>
     </div><div class="acts">${supBtn}${acts}${planBtn}${sigBtn}</div></div></div>`;
   }).join('');
-  $('app').innerHTML = `<div class="tabs">${tabs}</div>${cards || '<div class="empty">해당하는 가게가 없습니다</div>'}
+  const testTog = nTest ? `<button class="testtog" onclick="SHOW_TEST=!SHOW_TEST; render()">${SHOW_TEST ? '자동 검사용 시험 가게 숨기기' : `자동 검사용 시험 가게 ${nTest}곳 보기`}</button>` : '';
+  $('app').innerHTML = `<div class="tabs">${tabs}</div>${cards || '<div class="empty">해당하는 가게가 없습니다</div>'}${testTog}
     <p class="meta" style="text-align:center;">승인하면 그 가게 화면이 저절로 열립니다. 사용 중지해도 장부 내용은 지워지지 않습니다.<br>운영자는 가게 장부를 볼 수 없습니다. 가게 대표가 「고객센터 지원 접근」을 켠 동안만 「지원 보기」(읽기 전용)가 열리고, 들어간 기록이 대표에게 남습니다.</p>`;
 }
 // 프리미엄(홍보 탭) 켜기·끄기 - 끄는 건 한 번 더 누르게
