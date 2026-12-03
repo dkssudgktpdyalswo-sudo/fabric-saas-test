@@ -293,6 +293,28 @@ async function runAll() {
     await expectDenied('105-1. 다른 계정이 그 신청 보기', () => RQ2(B, N2.uid).get());
     await expectDenied('105-2. 신청한 사람이 스스로 승인', () => RQ2(N2, N2.uid).update({ status: 'ok', code: 'AAAAAAAA' }));
     await expectOk('105-3. 운영자가 신청 목록 보기 · 승인 표시', async () => { await ADM.db.collection('ownerMoveReq').get(); await RQ2(ADM, N2.uid).update({ status: 'no', doneAt: ST() }); });
+    // [요금 · 이용 기간] 입금 알림 · 기간은 운영자만 · 유예 지나면 저장 막힘(읽기는 됨) · [오류 기록]
+    const SHB = (u) => u.db.collection('shops').doc(SB), BL = (u) => SHB(u).collection('billing');
+    let bid = null;
+    await expectOk('106. 대표B가 「입금했습니다」 남기기', async () => { const r = await BL(B).add({ at: ST(), by: B.uid, plan: 'basic', months: 1, amount: 55000, payer: SB, status: 'wait' }); bid = r.id; });
+    await expectDenied('106-1. 대표B가 스스로 「확인됨」으로 남기기', () => BL(B).add({ at: ST(), by: B.uid, plan: 'basic', months: 1, amount: 55000, payer: SB, status: 'ok' }));
+    await expectDenied('106-2. 대표B가 자기 이용 기간 늘리기', () => SHB(B).update({ paidUntil: TS(Date.now() + 365 * 864e5) }));
+    await expectDenied('106-3. 다른 가게 대표A(N3)가 B의 입금 기록 보기', () => N3.db.collection('shops').doc(SB).collection('billing').get());
+    await expectOk('106-4. 대표B가 세금계산서 정보 저장', () => SHB(B).update({ taxInfo: { bizNo: '123-45-67890', name: '시험', email: 't@t.kr' } }));
+    await expectDenied('106-5. 세금계산서 칸에 다른 내용 끼워 넣기', () => SHB(B).update({ taxInfo: { bizNo: '1', name: 'x', email: 'x', plan: 'premium' } }));
+    await expectOk('106-6. 운영자가 입금 확인 + 기간 연장 (한 묶음)', async () => { const wb = ADM.db.batch(); wb.update(SHB(ADM), { paidUntil: TS(Date.now() + 30 * 864e5), paidAt: new Date().toISOString() }); wb.update(ADM.db.collection('shops').doc(SB).collection('billing').doc(bid), { status: 'ok', okAt: ST(), from: TS(Date.now()), to: TS(Date.now() + 30 * 864e5) }); await wb.commit(); });
+    await expectDenied('106-7. 확인된 입금 알림을 대표가 지우기', () => BL(B).doc(bid).delete());
+    await expectOk('106-8. 기간 안: 대표B 저장 됨', () => D(B, SB, 'data', 'memo').set({ data: '[]', rev: 1, stamp: 2 }));
+    await expectOk('106-9. 운영자가 기간을 유예까지 지난 날로 (시험)', () => ADM.db.collection('shops').doc(SB).update({ paidUntil: TS(Date.now() - 8 * 864e5) }));
+    await expectDenied('106-10. 보기 전용: 대표B 저장 막힘', () => D(B, SB, 'data', 'memo').set({ data: '[1]', rev: 2, stamp: 2 }));
+    await expectOk('106-11. 보기 전용: 읽기는 됨', () => D(B, SB, 'data', 'memo').get());
+    await expectOk('106-12. 운영자가 유예 안으로 (3일 전 끝)', () => ADM.db.collection('shops').doc(SB).update({ paidUntil: TS(Date.now() - 3 * 864e5) }));
+    await expectOk('106-13. 유예 중: 저장 됨', () => D(B, SB, 'data', 'memo').set({ data: '[2]', rev: 3, stamp: 2 }));
+    await expectOk('106-14. 운영자가 「기간 없음」으로', () => ADM.db.collection('shops').doc(SB).update({ paidUntil: firebase.firestore.FieldValue.delete() }));
+    await expectOk('107. 앱 오류 기록 남기기', () => B.db.collection('errLog').add({ at: ST(), shop: SB, uid: B.uid, role: 'owner', ver: 't', msg: 'TypeError 시험', src: 'app.html:1', ua: 'test', tab: 'today' }));
+    await expectDenied('107-1. 오류 기록에 장부 내용 끼워 넣기', () => B.db.collection('errLog').add({ at: ST(), shop: SB, uid: B.uid, role: 'owner', ver: 't', msg: 'x', src: '', ua: '', tab: '', data: '거래처 목록' }));
+    await expectDenied('107-2. 대표가 오류 기록 읽기', () => B.db.collection('errLog').get());
+    await expectOk('107-3. 운영자가 오류 기록 보기 · 지우기', async () => { const q = await ADM.db.collection('errLog').get(); const wb = ADM.db.batch(); q.docs.filter(x => x.data().ver === 't').forEach(x => wb.delete(x.ref)); await wb.commit(); });
   } catch (e) { log(false, '검사 준비 실패', e.code || e.message); }
   document.getElementById('sum').innerHTML = fail === 0 ? `<span class="ok">전부 통과 (${pass}개)</span>` : `<span class="bad">실패 ${fail}개 / 통과 ${pass}개</span>`;
 }
