@@ -257,6 +257,42 @@ async function runAll() {
     await expectOk('102-1. 대표A 탈퇴 신청 (30일 뒤 삭제)', () => SH(A).update({ closeAt: TS(Date.now() + 30 * 864e5 + 60000), closeReqAt: ST() }));
     await expectDenied('102-2. 운영자가 탈퇴 날짜 바꾸기', () => SH(ADM).update({ closeAt: TS(Date.now() + 31 * 864e5) }));
     await expectOk('102-3. 대표A 탈퇴 취소', () => SH(A).update({ closeAt: null, closeReqAt: ST() }));
+    // [대표 계정 바꾸기] 옮기기 코드 (대표 직접 / 운영자 승인) → 새 계정이 대표, 예전 대표 막힘
+    const MV = (u, code) => SH(u).collection('ownerMove').doc(code);
+    const mkCode = () => Array.from({ length: 8 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
+    const claim = async (u, code) => { // 앱의 ownerMoveClaim과 같은 묶음
+      const m = await MV(u, code).get(); if (!m.exists) { const e = new Error('없음'); e.code = 'permission-denied'; throw e; }
+      const b = u.db.batch();
+      b.update(MV(u, code), { used: true, usedBy: u.uid, usedAt: ST() });
+      b.set(SH(u).collection('members').doc(u.uid), { role: 'owner', name: '새대표', email: u.email, active: true, createdAt: new Date().toISOString(), moveCode: code });
+      b.update(SH(u), { ownerUid: u.uid, ownerEmail: u.email, ownerName: '새대표', ownerMovedAt: ST(), ownerMoveCode: code });
+      b.update(SH(u).collection('members').doc(m.data().old), { active: false, role: 'manager', movedAt: new Date().toISOString() });
+      b.set(u.db.collection('users').doc(u.uid), { shopId: SA });
+      await b.commit();
+    };
+    const K1 = mkCode(), K2 = mkCode(), K3 = mkCode();
+    const N1 = await user('newowner1'), N2 = await user('newowner2'), N3 = await user('newowner3');
+    await expectOk('103. 대표A가 옮기기 코드 만들기 (24시간) + 기록', async () => { const b = A.db.batch(); b.set(MV(A, K1), { kind: 'self', by: A.uid, old: A.uid, at: ST(), exp: TS(Date.now() + 864e5), used: false }); b.set(AL(A).doc(), { at: ST(), by: A.uid, kind: 'move', what: '옮기기 코드' }); await b.commit(); });
+    await expectDenied('103-1. 직원이 옮기기 코드 만들기', () => MV(S, mkCode()).set({ kind: 'self', by: S.uid, old: A.uid, at: ST(), exp: TS(Date.now() + 864e5), used: false }));
+    await expectDenied('103-2. 대표A가 3일짜리 코드 만들기', () => MV(A, mkCode()).set({ kind: 'self', by: A.uid, old: A.uid, at: ST(), exp: TS(Date.now() + 3 * 864e5), used: false }));
+    await expectDenied('103-3. 코드 없이 새 계정이 가게 대표 칸 바꾸기', () => SH(N1).update({ ownerUid: N1.uid, ownerEmail: N1.email, ownerName: 'x', ownerMovedAt: ST(), ownerMoveCode: 'AAAAAAAA' }));
+    await expectDenied('103-4. 코드 없이 새 계정이 스스로 대표로 등록', () => SH(N1).collection('members').doc(N1.uid).set({ role: 'owner', name: 'x', active: true, moveCode: 'AAAAAAAA' }));
+    await expectDenied('103-5. 다른 가게 대표B가 코드로 A 가게 가로채기 (B는 이미 가게가 있어 막힘)', () => claim(B, K1));
+    await expectOk('104. 새 계정 N1이 코드로 대표가 됨', () => claim(N1, K1));
+    await expectOk('104-1. N1이 장부 읽기', () => D(N1, SA, 'data', 'rolls').get());
+    await expectDenied('104-2. 예전 대표A는 장부 못 읽음', () => D(A, SA, 'data', 'rolls').get());
+    await expectDenied('104-3. 쓴 코드를 N2가 또 쓰기', () => claim(N2, K1));
+    await expectDenied('104-4. 운영자가 접근 기록 없이 코드 만들기', () => MV(ADM, K2).set({ kind: 'admin', by: ADM.uid, old: N1.uid, at: ST(), exp: TS(Date.now() + 864e5), used: false }));
+    await expectOk('104-5. 운영자가 본인 확인 후 코드 발급 (접근 기록과 함께)', async () => { const b = ADM.db.batch(); b.set(AL(ADM).doc('move_' + K3), { at: ST(), by: ADM.uid, kind: 'ownermove', what: '대표 계정 변경 승인 · 시험' }); b.set(MV(ADM, K3), { kind: 'admin', by: ADM.uid, old: N1.uid, at: ST(), exp: TS(Date.now() + 864e5), used: false }); await b.commit(); });
+    await expectDenied('104-6. 운영자가 그 코드로 장부 읽기', () => D(ADM, SA, 'data', 'rolls').get());
+    await expectOk('104-7. N3가 운영자 코드로 대표가 됨', () => claim(N3, K3));
+    await expectDenied('104-8. 그 전 대표 N1은 장부 못 읽음', () => D(N1, SA, 'data', 'rolls').get());
+    await expectOk('104-9. 새 대표 N3가 접근 기록에서 「대표 계정 변경 승인」 봄', async () => { const q = await AL(N3).get(); if (!q.docs.some(d => d.data().kind === 'ownermove')) throw new Error('기록 없음'); });
+    const RQ2 = (u, uid) => u.db.collection('ownerMoveReq').doc(uid);
+    await expectOk('105. 계정을 잃어버린 대표가 새 계정으로 신청', () => RQ2(N2, N2.uid).set({ shopId: SA, name: '홍길동', tel: '010-0000-0000', email: N2.email, at: ST(), status: 'wait' }));
+    await expectDenied('105-1. 다른 계정이 그 신청 보기', () => RQ2(B, N2.uid).get());
+    await expectDenied('105-2. 신청한 사람이 스스로 승인', () => RQ2(N2, N2.uid).update({ status: 'ok', code: 'AAAAAAAA' }));
+    await expectOk('105-3. 운영자가 신청 목록 보기 · 승인 표시', async () => { await ADM.db.collection('ownerMoveReq').get(); await RQ2(ADM, N2.uid).update({ status: 'no', doneAt: ST() }); });
   } catch (e) { log(false, '검사 준비 실패', e.code || e.message); }
   document.getElementById('sum').innerHTML = fail === 0 ? `<span class="ok">전부 통과 (${pass}개)</span>` : `<span class="bad">실패 ${fail}개 / 통과 ${pass}개</span>`;
 }
